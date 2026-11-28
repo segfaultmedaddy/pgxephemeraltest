@@ -23,6 +23,7 @@ func TestList(t *testing.T) {
 
 	m, err := dbmanager.New(ctx, config)
 	require.NoError(t, err)
+	t.Cleanup(m.Close)
 
 	t.Run("it lists databases without templates by default", func(t *testing.T) {
 		t.Parallel()

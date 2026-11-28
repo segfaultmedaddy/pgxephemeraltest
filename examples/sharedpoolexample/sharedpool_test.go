@@ -2,10 +2,21 @@ package sharedpool
 
 import (
 	"fmt"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+
+	if factory != nil {
+		factory.Close()
+	}
+
+	os.Exit(code)
+}
 
 func TestPool(t *testing.T) {
 	t.Parallel()

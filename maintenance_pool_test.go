@@ -59,6 +59,7 @@ func TestPoolFactory_MaintenancePool(t *testing.T) {
 	t.Parallel()
 
 	config := testutil.PoolConfig(t)
+	config.MaxConns = 1
 	tracer := &maintenanceTracer{database: config.ConnConfig.Database}
 	config.ConnConfig.Tracer = tracer
 	config.AfterConnect = func(_ context.Context, conn *pgx.Conn) error {
@@ -69,8 +70,7 @@ func TestPoolFactory_MaintenancePool(t *testing.T) {
 		return nil
 	}
 
-	root, err := pgxephemeraltest.NewPoolFactory(t.Context(), config, testutil.NewKVMigrator(),
-		pgxephemeraltest.WithMaintenancePool(1))
+	root, err := pgxephemeraltest.NewPoolFactory(t.Context(), config, testutil.NewKVMigrator())
 	require.NoError(t, err)
 	t.Cleanup(root.Close)
 
@@ -98,9 +98,6 @@ func TestPoolFactory_MaintenancePool(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, locks, "no advisory locks should remain on the idle connection")
 
-	_, err = root.Derive(t.Context(), testutil.NewNoopMigrator(), pgxephemeraltest.WithMaintenancePool(2))
-	require.ErrorContains(t, err, "maintenance pool size must be set on the root factory")
-
 	root.Close()
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		var active int
@@ -119,10 +116,10 @@ func TestPoolFactory_MaintenancePoolDiscardsSessionOnUnlockError(t *testing.T) {
 	t.Parallel()
 
 	config := testutil.PoolConfig(t)
+	config.MaxConns = 1
 	tracer := &maintenanceTracer{database: config.ConnConfig.Database}
 	config.ConnConfig.Tracer = tracer
-	root, err := pgxephemeraltest.NewPoolFactory(t.Context(), config, testutil.NewKVMigrator(),
-		pgxephemeraltest.WithMaintenancePool(1))
+	root, err := pgxephemeraltest.NewPoolFactory(t.Context(), config, testutil.NewKVMigrator())
 	require.NoError(t, err)
 	t.Cleanup(root.Close)
 

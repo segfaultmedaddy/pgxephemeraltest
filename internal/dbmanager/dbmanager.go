@@ -1,7 +1,6 @@
 package dbmanager
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -71,58 +70,36 @@ type DBManager struct {
 	maintenancePool *pgxpool.Pool
 }
 
-// New creates a new DBManager instance.
-//
-// It copies the provided database configuration for later use by the manager.
-// Database and template initialization is performed by Init.
+// New creates a DBManager with a maintenance connection pool. Connections are
+// opened on demand. The caller must close the manager after use.
 func New(
 	ctx context.Context,
 	config *pgxpool.Config,
 ) (*DBManager, error) {
-	return NewWithMaintenancePool(ctx, config, 0)
-}
-
-// NewWithMaintenancePool optionally creates a bounded pool for maintenance
-// connections. A size of zero keeps the per-operation connection behavior.
-func NewWithMaintenancePool(ctx context.Context, config *pgxpool.Config, maxConns int32) (*DBManager, error) {
-	if maxConns < 0 {
-		return nil, errors.New("maintenance pool size must not be negative")
-	}
-
-	m := DBManager{config: config.Copy(), maintenancePool: nil}
-	if maxConns == 0 {
-		return &m, nil
-	}
-
-	poolConfig := config.Copy()
-	poolConfig.MaxConns = maxConns
-	poolConfig.MinConns = 0
-	poolConfig.MinIdleConns = 0
+	config = config.Copy()
+	config.MinConns = 0
+	config.MinIdleConns = 0
 	// Maintenance used raw connections before pooling. Test pool callbacks
 	// may depend on the migrated database and must not run here.
-	poolConfig.BeforeConnect = nil
-	poolConfig.AfterConnect = nil
-	poolConfig.BeforeAcquire = nil //nolint:staticcheck // also clear the legacy hook
-	poolConfig.PrepareConn = nil
-	poolConfig.AfterRelease = nil
-	poolConfig.BeforeClose = nil
-	poolConfig.ShouldPing = nil
+	config.BeforeConnect = nil
+	config.AfterConnect = nil
+	config.BeforeAcquire = nil //nolint:staticcheck // also clear the legacy hook
+	config.PrepareConn = nil
+	config.AfterRelease = nil
+	config.BeforeClose = nil
+	config.ShouldPing = nil
 
-	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
+	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("create maintenance pool: %w", err)
 	}
 
-	m.maintenancePool = pool
-
-	return &m, nil
+	return &DBManager{config: config, maintenancePool: pool}, nil
 }
 
-// Close closes the optional maintenance pool.
+// Close closes the maintenance pool.
 func (f *DBManager) Close() {
-	if f.maintenancePool != nil {
-		f.maintenancePool.Close()
-	}
+	f.maintenancePool.Close()
 }
 
 // Init creates a new template database owned by the supplied user.
@@ -138,12 +115,13 @@ func (f *DBManager) Init(ctx context.Context, migrator Migrator, tpl string) err
 // Managers sharing templates must connect to the same maintenance database,
 // because PostgreSQL advisory locks are database-scoped.
 func (f *DBManager) InitFrom(ctx context.Context, migrator Migrator, tpl, source string) (err error) {
-	mc, release, err := f.acquireMaintenanceConn(ctx)
+	lease, err := f.maintenancePool.Acquire(ctx)
 	if err != nil {
-		return fmt.Errorf("pgxephemeraltest: failed to connect to database: %w", err)
+		return fmt.Errorf("pgxephemeraltest: failed to acquire maintenance connection: %w", err)
 	}
-	defer func() { err = errors.Join(err, release()) }()
+	defer lease.Release()
 
+	mc := lease.Conn()
 	// Linearize the creation of database template across multiple processes, since
 	// it is a shared resource and can cause conflicts, when trying to initialize
 	// it simultaneously.
@@ -167,7 +145,7 @@ func (f *DBManager) InitFrom(ctx context.Context, migrator Migrator, tpl, source
 		return fmt.Errorf("pgxephemeraltest: failed to create database template: %w", err)
 	}
 
-	return err
+	return nil
 }
 
 // CreateDB creates a new db ephemeral database and returns the database name.
@@ -176,15 +154,9 @@ func (f *DBManager) CreateDB(ctx context.Context, tpl string, db string) (string
 		return "", errors.New("pgxephemeraltest: template name must not be empty")
 	}
 
-	mc, release, err := f.acquireMaintenanceConn(ctx)
-	if err != nil {
-		return "", fmt.Errorf("pgxephemeraltest: failed to acquire maintenance connection: %w", err)
-	}
-	defer release() //nolint:errcheck // the operation result is already final
-
 	db = DatabasePrefix + db
 
-	if _, err := mc.Exec(ctx, strings.Join([]string{
+	if _, err := f.maintenancePool.Exec(ctx, strings.Join([]string{
 		"CREATE DATABASE",
 		pgx.Identifier{db}.Sanitize(),
 		"TEMPLATE",
@@ -204,17 +176,11 @@ func (f *DBManager) DropDB(ctx context.Context, db string) error {
 		return fmt.Errorf("pgxephemeraltest: refusing to drop unmanaged database %q", db)
 	}
 
-	mc, release, err := f.acquireMaintenanceConn(ctx)
-	if err != nil {
-		return fmt.Errorf("pgxephemeraltest: failed to acquire maintenance connection: %w", err)
-	}
-	defer release() //nolint:errcheck // the operation result is already final
-
-	if _, err := mc.Exec(ctx, alterDatabaseIsTemplate(db, false)); err != nil {
+	if _, err := f.maintenancePool.Exec(ctx, alterDatabaseIsTemplate(db, false)); err != nil {
 		return fmt.Errorf("pgxephemeraltest: failed to unset template flag: %w", err)
 	}
 
-	if _, err := mc.Exec(
+	if _, err := f.maintenancePool.Exec(
 		ctx,
 		"DROP DATABASE "+pgx.Identifier{db}.Sanitize()+" WITH (FORCE)",
 	); err != nil {
@@ -259,12 +225,6 @@ func (f *DBManager) DropDBs(ctx context.Context, dbs []string) error {
 		}
 	}
 
-	mc, release, err := f.acquireMaintenanceConn(ctx)
-	if err != nil {
-		return fmt.Errorf("pgxephemeraltest: failed to acquire maintenance connection: %w", err)
-	}
-	defer release() //nolint:errcheck // the operation result is already final
-
 	if len(templates) > 0 {
 		for chunk := range slices.Chunk(templates, 256) {
 			var b pgx.Batch
@@ -272,7 +232,7 @@ func (f *DBManager) DropDBs(ctx context.Context, dbs []string) error {
 				b.Queue(alterDatabaseIsTemplate(template, false))
 			}
 
-			result := mc.SendBatch(ctx, &b)
+			result := f.maintenancePool.SendBatch(ctx, &b)
 			if err := result.Close(); err != nil {
 				return fmt.Errorf("pgxephemeraltest: failed to unset template flags: %w", err)
 			}
@@ -287,7 +247,7 @@ func (f *DBManager) DropDBs(ctx context.Context, dbs []string) error {
 			)
 		}
 
-		result := mc.SendBatch(ctx, &b)
+		result := f.maintenancePool.SendBatch(ctx, &b)
 		if err := result.Close(); err != nil {
 			return fmt.Errorf("pgxephemeraltest: failed to close batch results: %w", err)
 		}
@@ -297,16 +257,7 @@ func (f *DBManager) DropDBs(ctx context.Context, dbs []string) error {
 }
 
 func (f *DBManager) ListDBs(ctx context.Context) ([]DBInfo, error) {
-	mc, release, err := f.acquireMaintenanceConn(ctx)
-	if err != nil {
-		return nil, fmt.Errorf(
-			"pgxephemeraltest: failed to acquire maintenance connection: %w",
-			err,
-		)
-	}
-	defer release() //nolint:errcheck // the operation result is already final
-
-	rows, err := mc.Query(
+	rows, err := f.maintenancePool.Query(
 		ctx,
 		`SELECT datname, datistemplate
 			FROM pg_database
@@ -336,47 +287,6 @@ func (f *DBManager) ListDBs(ctx context.Context) ([]DBInfo, error) {
 	}
 
 	return dbs, nil
-}
-
-// newConn creates a new connection to the specified database.
-// If db is empty, connects to the default maintenance database.
-func (f *DBManager) newConn(ctx context.Context, db string) (*pgx.Conn, error) {
-	connConfig := f.config.ConnConfig.Copy()
-	connConfig.Database = cmp.Or(db, connConfig.Database)
-
-	conn, err := pgx.ConnectConfig(ctx, connConfig)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to database: %w", err)
-	}
-
-	return conn, nil
-}
-
-// acquireMaintenanceConn leases a maintenance session. The caller must release
-// it after all operations on that session, including advisory lock cleanup.
-func (f *DBManager) acquireMaintenanceConn(ctx context.Context) (*pgx.Conn, func() error, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, nil, fmt.Errorf("acquire maintenance connection: %w", err)
-	}
-
-	if f.maintenancePool != nil {
-		lease, err := f.maintenancePool.Acquire(ctx)
-		if err != nil {
-			return nil, nil, fmt.Errorf("failed to acquire pooled maintenance connection: %w", err)
-		}
-
-		return lease.Conn(), func() error {
-			lease.Release()
-			return nil
-		}, nil
-	}
-
-	conn, err := f.newConn(ctx, "")
-	if err != nil {
-		return nil, nil, err
-	}
-
-	return conn, func() error { return closeConn(ctx, conn) }, nil
 }
 
 // mkTemplate creates a database template with migrations applied, or reuses an
@@ -441,7 +351,10 @@ func (f *DBManager) mkTemplate(
 	}
 
 	// Connect to the template database to run migrations in the newly created database.
-	tc, err := f.newConn(ctx, template)
+	connConfig := f.config.ConnConfig.Copy()
+	connConfig.Database = template
+
+	tc, err := pgx.ConnectConfig(ctx, connConfig)
 	if err != nil {
 		return fmt.Errorf("pgxephemeraltest: failed to connect to template database: %w", err)
 	}

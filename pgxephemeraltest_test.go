@@ -36,8 +36,9 @@ func BenchmarkTx_NewInstance(b *testing.B) {
 // the template database.
 func BenchmarkPool_Template(b *testing.B) {
 	for b.Loop() {
-		_, err := pgxephemeraltest.NewPoolFactory(b.Context(), testutil.PoolConfig(b), testutil.NewKVMigrator())
+		f, err := pgxephemeraltest.NewPoolFactory(b.Context(), testutil.PoolConfig(b), testutil.NewKVMigrator())
 		require.NoError(b, err)
+		f.Close()
 	}
 }
 
@@ -46,6 +47,7 @@ func BenchmarkPool_Template(b *testing.B) {
 func BenchmarkPool_NewInstance(b *testing.B) {
 	f, err := pgxephemeraltest.NewPoolFactory(b.Context(), testutil.PoolConfig(b), testutil.NewKVMigrator())
 	require.NoError(b, err)
+	b.Cleanup(f.Close)
 
 	b.ResetTimer()
 	b.RunParallel(func(pb *testing.PB) {
@@ -53,38 +55,4 @@ func BenchmarkPool_NewInstance(b *testing.B) {
 			_ = f.Pool(b)
 		}
 	})
-}
-
-type benchmarkPoolTB struct {
-	*testing.B
-
-	cleanup func()
-}
-
-func (tb *benchmarkPoolTB) Cleanup(cleanup func()) { tb.cleanup = cleanup }
-
-// BenchmarkPool_Lifecycle includes both provisioning and cleanup of each database.
-func BenchmarkPool_Lifecycle(b *testing.B) {
-	for _, mode := range []struct {
-		name     string
-		maxConns int32
-	}{
-		{name: "per_operation", maxConns: 0},
-		{name: "pooled", maxConns: 1},
-	} {
-		b.Run(mode.name, func(b *testing.B) {
-			f, err := pgxephemeraltest.NewPoolFactory(
-				b.Context(), testutil.PoolConfig(b), testutil.NewKVMigrator(),
-				pgxephemeraltest.WithMaintenancePool(mode.maxConns),
-			)
-			require.NoError(b, err)
-			b.Cleanup(f.Close)
-
-			tb := &benchmarkPoolTB{B: b}
-			for b.Loop() {
-				_ = f.Pool(tb)
-				tb.cleanup()
-			}
-		})
-	}
 }

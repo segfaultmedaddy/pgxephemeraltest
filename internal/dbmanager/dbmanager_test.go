@@ -137,6 +137,7 @@ func TestDBManager(t *testing.T) {
 
 	m, err := dbmanager.New(ctx, config)
 	require.NoError(t, err)
+	t.Cleanup(m.Close)
 
 	t.Run("it rejects empty template names", func(t *testing.T) {
 		t.Parallel()

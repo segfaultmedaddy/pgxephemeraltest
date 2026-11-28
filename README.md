@@ -71,7 +71,9 @@ func TestMain(m *testing.M) {
         panic(err)
     }
 
-    os.Exit(m.Run())
+    code := m.Run()
+    schemaFactory.Close()
+    os.Exit(code)
 }
 ```
 
@@ -112,7 +114,7 @@ func TestSeededUsers(t *testing.T) {
 
 Every `Pool(t)` call on either factory creates a new database and pool, even for the same test. Reuse the returned pool to share state within a test.
 
-To reuse connections for database creation and cleanup, pass `pgxephemeraltest.WithMaintenancePool(4)` when constructing the root factory. Derived factories share this bounded pool; each `Pool(t)` call still gets a fresh database and its own pool. Close the root after all test cleanups have run. In `TestMain`, call `code := m.Run()`, then `schemaFactory.Close()`, then `os.Exit(code)`; a deferred call would be skipped by `os.Exit`. When creating a factory inside a test, register `t.Cleanup(factory.Close)` before the first `Pool(t)` call.
+Each root factory maintains a connection pool for database creation and cleanup. Derived factories share it. Close the root after all test cleanups, as shown in `TestMain` above. When creating a root factory inside a test, register `t.Cleanup(factory.Close)` before the first `Pool(t)` call.
 
 For more usage examples, check out the `examples` directory in the root of this repository.
 

@@ -22,6 +22,7 @@ func TestDrop(t *testing.T) {
 
 	m, err := dbmanager.New(ctx, config)
 	require.NoError(t, err)
+	t.Cleanup(m.Close)
 
 	t.Run("it drops only selected databases", func(t *testing.T) {
 		t.Parallel()

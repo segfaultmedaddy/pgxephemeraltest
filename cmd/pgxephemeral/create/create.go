@@ -75,6 +75,7 @@ func create(ctx context.Context, fsys fs.FS, args args) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create database manager: %w", err)
 	}
+	defer m.Close()
 
 	template := args.FromTemplate
 	ret := make([]dbmanager.DBInfo, 0, 2)
