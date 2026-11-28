@@ -156,11 +156,8 @@ func NewPoolFactoryFromConnString(
 	return NewPoolFactory(ctx, config, migrator, opts...)
 }
 
-// Close shuts down the root factory's maintenance pool and waits
-// for any leased maintenance connections to be released. It does not close
-// test pools or drop databases. Call it after all tests using the root or its
-// descendants have cleaned up. Those factories must not be used afterward.
-// Close on a derived factory is a no-op.
+// Close releases the root factory's resources. Call it after all tests using
+// the root or its descendants have cleaned up. Close on a derived factory is a no-op.
 func (f *PoolFactory) Close() {
 	if f.parent == nil {
 		f.m.Close()
@@ -180,7 +177,6 @@ func (f *PoolFactory) Close() {
 // The child inherits a copy of f's connection configuration, including its
 // maintenance database, and its factory options. Options supplied in opts override
 // the inherited values for the child without changing the parent or its siblings.
-// The child shares the root's maintenance pool.
 func (f *PoolFactory) Derive(
 	ctx context.Context,
 	migrator Migrator,

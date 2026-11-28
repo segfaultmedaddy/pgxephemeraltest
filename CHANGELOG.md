@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-### Changed
-
-- **Maintenance connection reuse:** A root pool factory and its descendants now share a maintenance connection pool. Call `Close()` on the root after test cleanup. Every `Pool(t)` call still creates its own database and pool.
-
 ## v2.3.0
 
 ### Added

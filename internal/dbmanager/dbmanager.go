@@ -70,8 +70,7 @@ type DBManager struct {
 	maintenancePool *pgxpool.Pool
 }
 
-// New creates a DBManager with a maintenance connection pool. Connections are
-// opened on demand. The caller must close the manager after use.
+// New creates a new DBManager instance. The caller must close it after use.
 func New(
 	ctx context.Context,
 	config *pgxpool.Config,
@@ -97,7 +96,7 @@ func New(
 	return &DBManager{config: config, maintenancePool: pool}, nil
 }
 
-// Close closes the maintenance pool.
+// Close releases the manager's connections.
 func (f *DBManager) Close() {
 	f.maintenancePool.Close()
 }
@@ -419,14 +418,8 @@ func acquireLock(
 	}
 
 	return func(ctx context.Context) error {
-		var unlocked bool
-		if err := conn.QueryRow(ctx, "SELECT pg_advisory_unlock($1::BIGINT)", lockNum).
-			Scan(&unlocked); err != nil {
+		if _, err := conn.Exec(ctx, "SELECT pg_advisory_unlock($1::BIGINT)", lockNum); err != nil {
 			return fmt.Errorf("pgxephemeraltest: failed to release lock: %w", err)
-		}
-
-		if !unlocked {
-			return fmt.Errorf("pgxephemeraltest: advisory lock for %q was not held", name)
 		}
 
 		return nil

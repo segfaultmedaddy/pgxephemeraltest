@@ -71,9 +71,7 @@ func TestMain(m *testing.M) {
         panic(err)
     }
 
-    code := m.Run()
-    schemaFactory.Close()
-    os.Exit(code)
+    os.Exit(m.Run())
 }
 ```
 
@@ -113,8 +111,6 @@ func TestSeededUsers(t *testing.T) {
 ```
 
 Every `Pool(t)` call on either factory creates a new database and pool, even for the same test. Reuse the returned pool to share state within a test.
-
-Each root factory maintains a connection pool for database creation and cleanup. Derived factories share it. Close the root after all test cleanups, as shown in `TestMain` above. When creating a root factory inside a test, register `t.Cleanup(factory.Close)` before the first `Pool(t)` call.
 
 For more usage examples, check out the `examples` directory in the root of this repository.
 
