@@ -63,6 +63,7 @@ type PoolFactory struct {
 // By default, it initializes a database, applies the migration, and marks it as
 // a template. The template is copied for each newly created ephemeral database.
 // See WithLazyInitialization to defer template initialization.
+// The caller must close the factory after all tests using it have cleaned up.
 func NewPoolFactory(
 	ctx context.Context,
 	config *pgxpool.Config,
@@ -101,16 +102,20 @@ func newPoolFactory(
 		return nil, fmt.Errorf("pgxephemeraltest: failed to initialize factory: %w", err)
 	}
 
-	m, err := dbmanager.New(ctx, config)
-	if err != nil {
-		return nil, fmt.Errorf("pgxephemeraltest: failed to initialize factory: %w", err)
-	}
-
-	var template string
+	var (
+		m        *dbmanager.DBManager
+		template string
+	)
 	if parent == nil {
 		template = dbmanager.TemplateName(config.ConnConfig, migrator)
+
+		m, err = dbmanager.New(ctx, config)
+		if err != nil {
+			return nil, fmt.Errorf("pgxephemeraltest: failed to initialize factory: %w", err)
+		}
 	} else {
 		template = dbmanager.DerivedTemplateName(parent.template, migrator)
+		m = parent.m
 	}
 
 	f := PoolFactory{
@@ -127,6 +132,7 @@ func newPoolFactory(
 
 	if !options.isLazyInit {
 		if err := f.init(ctx); err != nil {
+			f.Close()
 			return nil, err
 		}
 	}
@@ -148,6 +154,14 @@ func NewPoolFactoryFromConnString(
 	}
 
 	return NewPoolFactory(ctx, config, migrator, opts...)
+}
+
+// Close releases the root factory's resources. Call it after all tests using
+// the root or its descendants have cleaned up. Close on a derived factory is a no-op.
+func (f *PoolFactory) Close() {
+	if f.parent == nil {
+		f.m.Close()
+	}
 }
 
 // Derive creates a factory whose template is cloned from f's template and then

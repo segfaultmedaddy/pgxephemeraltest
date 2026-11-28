@@ -65,6 +65,7 @@ func drop(ctx context.Context, args args) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create database manager: %w", err)
 	}
+	defer m.Close()
 
 	knownDBs, err := m.ListDBs(ctx)
 	if err != nil {

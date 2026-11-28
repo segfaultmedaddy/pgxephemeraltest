@@ -32,6 +32,7 @@ func cleanupDatabase(t *testing.T, config *pgxpool.Config, db string) {
 
 	m, err := dbmanager.New(t.Context(), config)
 	require.NoError(t, err)
+	t.Cleanup(m.Close)
 
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -48,6 +49,7 @@ func TestPoolFactory(t *testing.T) {
 
 	f, err := pgxephemeraltest.NewPoolFactory(t.Context(), config, testutil.NewKVMigrator())
 	require.NoError(t, err)
+	t.Cleanup(f.Close)
 
 	t.Run("it cleans up database on success", func(t *testing.T) {
 		t.Parallel()
@@ -140,6 +142,7 @@ func TestPoolFactory(t *testing.T) {
 			pgxephemeraltest.WithKeepDatabaseOnFailure(false),
 		)
 		require.NoError(t, err)
+		t.Cleanup(factory.Close)
 
 		var cleanup func()
 
@@ -175,6 +178,7 @@ func TestPoolFactory_Parallel(t *testing.T) {
 		testutil.NewKVMigrator(),
 	)
 	require.NoError(t, err)
+	t.Cleanup(f.Close)
 
 	for _, tt := range []struct {
 		name         string
@@ -229,6 +233,7 @@ func TestPoolFactory_DatabaseNames(t *testing.T) {
 	config := testutil.PoolConfig(t)
 	f, err := pgxephemeraltest.NewPoolFactory(t.Context(), config, testutil.NewNoopMigrator())
 	require.NoError(t, err)
+	t.Cleanup(f.Close)
 
 	first := f.Pool(t).Config().ConnConfig.Database
 	second := f.Pool(t).Config().ConnConfig.Database
@@ -241,6 +246,7 @@ func TestPoolFactory_DatabaseNames(t *testing.T) {
 
 	other, err := pgxephemeraltest.NewPoolFactory(t.Context(), config, testutil.NewNoopMigrator())
 	require.NoError(t, err)
+	t.Cleanup(other.Close)
 	otherName := other.Pool(t).Config().ConnConfig.Database
 	assert.Regexp(t, pattern, otherName)
 	assert.Equal(t, "_"+url.QueryEscape(t.Name())+"_1", otherName[len(prefix)+8:])
@@ -295,6 +301,7 @@ func TestPoolFactory_NestedDerivation(t *testing.T) {
 				pgxephemeraltest.WithLazyInitialization(tt.isLazy),
 			)
 			require.NoError(t, err)
+			t.Cleanup(parent.Close)
 
 			childMigrator := testutil.NewMigrator(
 				"CREATE TABLE feature (id INTEGER); INSERT INTO kv VALUES ('child', 'feature');",
@@ -358,6 +365,7 @@ func TestPoolFactory_Derive(t *testing.T) {
 	)
 	parent, err := pgxephemeraltest.NewPoolFactory(t.Context(), config, parentMigrator)
 	require.NoError(t, err)
+	t.Cleanup(parent.Close)
 
 	t.Run(
 		"it inherits parent schema and data and applies a different migrator",
@@ -461,6 +469,7 @@ func TestPoolFactory_Derive(t *testing.T) {
 			testutil.NewKVMigrator(),
 		)
 		require.NoError(t, err)
+		t.Cleanup(base.Close)
 
 		baseConfig.MaxConns = 3
 
@@ -541,6 +550,7 @@ func TestPoolFactory_Derive(t *testing.T) {
 			t.Name()+"-"+strconv.FormatInt(rand.Int64(), 10), // #nosec G404
 		))
 		require.NoError(t, err)
+		t.Cleanup(other.Close)
 
 		local := testutil.NewMigrator("", "same-local-migration")
 
@@ -585,6 +595,7 @@ func TestPoolFactory_Derive(t *testing.T) {
 		) // #nosec G404
 		root, err := pgxephemeraltest.NewPoolFactory(t.Context(), config, local)
 		require.NoError(t, err)
+		t.Cleanup(root.Close)
 
 		// Act
 		child, err := parent.Derive(t.Context(), local)
@@ -611,6 +622,7 @@ func TestPoolFactory_Derive(t *testing.T) {
 				testutil.NewKVMigrator(),
 			)
 			require.NoError(t, err)
+			t.Cleanup(parent.Close)
 
 			parents[i] = parent
 		}
@@ -697,6 +709,8 @@ func TestPoolFactory_Derive(t *testing.T) {
 					return fmt.Errorf("initialize shared parent: %w", err)
 				}
 
+				t.Cleanup(parent.Close)
+
 				child, err := parent.Derive(ctx, childMigrator)
 				if err != nil {
 					return fmt.Errorf("initialize shared child: %w", err)
@@ -748,6 +762,7 @@ func TestPoolFactory_Derive(t *testing.T) {
 			pgxephemeraltest.WithKeepDatabaseOnFailure(false),
 		)
 		require.NoError(t, err)
+		t.Cleanup(parent.Close)
 
 		child, err := parent.Derive(t.Context(), testutil.NewNoopMigrator())
 		require.NoError(t, err)
@@ -1035,6 +1050,7 @@ func TestPoolFactory_LazyInitialization(t *testing.T) {
 			ctx, connString, migration, pgxephemeraltest.WithLazyInitialization(true),
 		)
 		require.NoError(t, err)
+		t.Cleanup(parent.Close)
 		child, err := parent.Derive(ctx, migration)
 		require.NoError(t, err)
 
@@ -1080,6 +1096,7 @@ func TestPoolFactory_LazyInitialization(t *testing.T) {
 					pgxephemeraltest.WithLazyInitialization(tt.isParentLazy),
 				)
 				require.NoError(t, err)
+				t.Cleanup(parent.Close)
 
 				childMigrator := testutil.NewNoopMigrator()
 
@@ -1121,6 +1138,7 @@ func TestPoolFactory_LazyInitialization(t *testing.T) {
 				t.Context(), config, parentMigrator, pgxephemeraltest.WithLazyInitialization(true),
 			)
 			require.NoError(t, err)
+			t.Cleanup(parent.Close)
 
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
@@ -1232,6 +1250,7 @@ func TestPoolFactory_LazyInitialization(t *testing.T) {
 					pgxephemeraltest.WithLazyInitialization(true),
 				)
 				require.NoError(t, err)
+				t.Cleanup(parent.Close)
 				child, err := parent.Derive(t.Context(), childMigrator)
 				require.NoError(t, err)
 
@@ -1294,6 +1313,7 @@ func TestPoolFactory_LazyInitialization(t *testing.T) {
 			t.Context(), config, migration, pgxephemeraltest.WithLazyInitialization(true),
 		)
 		require.NoError(t, err)
+		t.Cleanup(factory.Close)
 
 		ctrl := gomock.NewController(t)
 		tb := internaltesting.NewMockTB(ctrl)
