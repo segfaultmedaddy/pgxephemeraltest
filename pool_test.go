@@ -173,8 +173,10 @@ func TestPoolFactory_Parallel(t *testing.T) {
 		t.Context(),
 		testutil.ConnString(t),
 		testutil.NewKVMigrator(),
+		pgxephemeraltest.WithMaintenancePool(2),
 	)
 	require.NoError(t, err)
+	t.Cleanup(f.Close)
 
 	for _, tt := range []struct {
 		name         string
@@ -1033,8 +1035,10 @@ func TestPoolFactory_LazyInitialization(t *testing.T) {
 		// Act
 		parent, err := pgxephemeraltest.NewPoolFactoryFromConnString(
 			ctx, connString, migration, pgxephemeraltest.WithLazyInitialization(true),
+			pgxephemeraltest.WithMaintenancePool(1),
 		)
 		require.NoError(t, err)
+		t.Cleanup(parent.Close)
 		child, err := parent.Derive(ctx, migration)
 		require.NoError(t, err)
 

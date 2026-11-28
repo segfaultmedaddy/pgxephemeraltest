@@ -54,6 +54,15 @@ func WithLazyInitialization(lazy bool) FactoryOption {
 	return func(config *factoryOptions) { config.isLazyInit = lazy }
 }
 
+// WithMaintenancePool enables reuse of up to maxConns connections to the
+// maintenance database. Zero (the default) opens a connection per operation.
+// Set this on the root PoolFactory; derived factories share the same pool and
+// cannot change its size. Close the root after all tests using it have cleaned
+// up. This option does not affect test pools or TxFactory.
+func WithMaintenancePool(maxConns int32) FactoryOption {
+	return func(config *factoryOptions) { config.maintenanceMaxConns = maxConns }
+}
+
 // assertNoError is a helper function that asserts that an error is nil.
 func assertNoError(t internaltesting.TB, err error, m ...string) {
 	t.Helper()

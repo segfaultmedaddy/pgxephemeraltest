@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Maintenance connection reuse:** `WithMaintenancePool(maxConns)` shares a bounded maintenance pool across a root pool factory and its descendants. Close the root after test cleanup. Every test still gets its own database and pool.
+
 ## v2.3.0
 
 ### Added

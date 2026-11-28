@@ -19,6 +19,7 @@ type factoryOptions struct {
 	cleanupTimeout              time.Duration
 	shouldKeepDatabaseOnFailure bool
 	isLazyInit                  bool
+	maintenanceMaxConns         int32
 }
 
 func (p *factoryOptions) defaults() {
@@ -63,6 +64,7 @@ type PoolFactory struct {
 // By default, it initializes a database, applies the migration, and marks it as
 // a template. The template is copied for each newly created ephemeral database.
 // See WithLazyInitialization to defer template initialization.
+// If WithMaintenancePool is enabled, the caller must close the factory after use.
 func NewPoolFactory(
 	ctx context.Context,
 	config *pgxpool.Config,
@@ -87,6 +89,7 @@ func newPoolFactory(
 			cleanupTimeout:              DefaultCleanupTimeout,
 			shouldKeepDatabaseOnFailure: true,
 			isLazyInit:                  false,
+			maintenanceMaxConns:         0,
 		}
 	}
 
@@ -96,21 +99,29 @@ func newPoolFactory(
 
 	options.defaults()
 
+	if parent != nil && options.maintenanceMaxConns != parent.options.maintenanceMaxConns {
+		return nil, errors.New("pgxephemeraltest: maintenance pool size must be set on the root factory")
+	}
+
 	names, err := namegenerator.New(rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("pgxephemeraltest: failed to initialize factory: %w", err)
 	}
 
-	m, err := dbmanager.New(ctx, config)
-	if err != nil {
-		return nil, fmt.Errorf("pgxephemeraltest: failed to initialize factory: %w", err)
-	}
-
-	var template string
+	var (
+		m        *dbmanager.DBManager
+		template string
+	)
 	if parent == nil {
 		template = dbmanager.TemplateName(config.ConnConfig, migrator)
+
+		m, err = dbmanager.NewWithMaintenancePool(ctx, config, options.maintenanceMaxConns)
+		if err != nil {
+			return nil, fmt.Errorf("pgxephemeraltest: failed to initialize factory: %w", err)
+		}
 	} else {
 		template = dbmanager.DerivedTemplateName(parent.template, migrator)
+		m = parent.m
 	}
 
 	f := PoolFactory{
@@ -127,6 +138,7 @@ func newPoolFactory(
 
 	if !options.isLazyInit {
 		if err := f.init(ctx); err != nil {
+			f.Close()
 			return nil, err
 		}
 	}
@@ -150,6 +162,17 @@ func NewPoolFactoryFromConnString(
 	return NewPoolFactory(ctx, config, migrator, opts...)
 }
 
+// Close shuts down the root factory's maintenance pool, if enabled, and waits
+// for any leased maintenance connections to be released. It does not close
+// test pools or drop databases. Call it after all tests using the root or its
+// descendants have cleaned up. Those factories must not be used afterward.
+// Close on a derived factory or a factory without maintenance pooling is a no-op.
+func (f *PoolFactory) Close() {
+	if f.parent == nil {
+		f.m.Close()
+	}
+}
+
 // Derive creates a factory whose template is cloned from f's template and then
 // migrated using only the supplied migrator. The parent template is not modified.
 // A derived factory can itself be used as a parent for further derivation.
@@ -162,7 +185,8 @@ func NewPoolFactoryFromConnString(
 //
 // The child inherits a copy of f's connection configuration, including its
 // maintenance database, and its factory options. Options supplied in opts override
-// the inherited values for the child without changing the parent or its siblings.
+// the inherited values for the child without changing the parent or its siblings,
+// except that the maintenance pool is shared and its size cannot be changed.
 func (f *PoolFactory) Derive(
 	ctx context.Context,
 	migrator Migrator,
